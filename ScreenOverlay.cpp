@@ -150,6 +150,26 @@ bool IsPointInsideRect(POINT point, const RECT& rect)
     return point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom;
 }
 
+LPCWSTR GetOverlayCursorId(const OverlayState& state, POINT point)
+{
+    if (!state.hasSelection || !IsPointInsideRect(point, state.selection))
+    {
+        return IDC_CROSS;
+    }
+
+    if (state.isTextToolActive)
+    {
+        return IDC_IBEAM;
+    }
+
+    if (state.isArrowToolActive || state.mode == SelectionMode::Arrow)
+    {
+        return IDC_ARROW;
+    }
+
+    return IDC_SIZEALL;
+}
+
 bool IsCtrlPressed()
 {
     return (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -1492,10 +1512,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         else if (state != nullptr)
         {
             const POINT current = GetClientPoint(lparam);
-            const bool isInsideSelection = state->hasSelection && IsPointInsideRect(current, state->selection);
-            const wchar_t* cursorId =
-                (state->isTextToolActive && isInsideSelection) ? IDC_IBEAM : (isInsideSelection ? IDC_SIZEALL : IDC_CROSS);
-            SetCursor(LoadCursorW(nullptr, cursorId));
+            SetCursor(LoadCursorW(nullptr, GetOverlayCursorId(*state, current)));
         }
         return 0;
 
@@ -1579,10 +1596,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             GetCursorPos(&cursor);
             ScreenToClient(hwnd, &cursor);
 
-            const bool isInsideSelection = state->hasSelection && IsPointInsideRect(cursor, state->selection);
-            const wchar_t* cursorId =
-                (state->isTextToolActive && isInsideSelection) ? IDC_IBEAM : (isInsideSelection ? IDC_SIZEALL : IDC_CROSS);
-            SetCursor(LoadCursorW(nullptr, cursorId));
+            SetCursor(LoadCursorW(nullptr, GetOverlayCursorId(*state, cursor)));
         }
         else
         {
