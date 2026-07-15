@@ -8,11 +8,14 @@ namespace Gdiplus
 class Graphics;
 }
 
+inline constexpr int kTextAnnotationFontSizeDips = 20;
+
 struct TextAnnotation
 {
     POINT position{};
     std::wstring text;
     COLORREF color = RGB(255, 0, 0);
+    int fontSizePixels = kTextAnnotationFontSizeDips;
 };
 
 void MoveTextAnnotation(TextAnnotation& text, LONG dx, LONG dy);

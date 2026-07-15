@@ -27,14 +27,14 @@ constexpr BYTE kOverlayAlpha = 110;
 constexpr uint32_t kDimPixel = (static_cast<uint32_t>(kOverlayAlpha) << 24);
 constexpr uint32_t kBorderPixel = 0xFFFFFFFF;
 constexpr ULONGLONG kRenderThrottleMilliseconds = 16;
+constexpr int kBaseDpi = 96;
 constexpr UINT kTextEditCommitMessage = WM_APP + 200;
 constexpr UINT kTextEditCancelMessage = WM_APP + 201;
 constexpr UINT_PTR kTextEditSubclassId = 1;
-constexpr int kTextEditFontSizePixels = 24;
-constexpr int kTextEditMinimumWidth = 160;
-constexpr int kTextEditMinimumHeight = 56;
-constexpr int kTextEditMaximumWidth = 360;
-constexpr int kTextEditMaximumHeight = 140;
+constexpr int kTextEditMinimumWidthDips = 160;
+constexpr int kTextEditMinimumHeightDips = 56;
+constexpr int kTextEditMaximumWidthDips = 360;
+constexpr int kTextEditMaximumHeightDips = 140;
 constexpr COLORREF kTextEditBackgroundColor = RGB(255, 255, 255);
 
 enum class SelectionMode
@@ -99,6 +99,7 @@ struct OverlayState
     HFONT textEditFont = nullptr;
     HBRUSH textEditBrush = nullptr;
     POINT textEditPosition{};
+    int textEditFontSizePixels = kTextAnnotationFontSizeDips;
     COLORREF annotationColor = RGB(255, 0, 0);
     int currentAnnotationIndex = -1;
     SelectionMode mode = SelectionMode::None;
@@ -152,6 +153,43 @@ bool IsRectVisible(const RECT& rect)
 bool IsPointInsideRect(POINT point, const RECT& rect)
 {
     return point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom;
+}
+
+UINT GetWindowDpi(HWND hwnd)
+{
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+
+    static const auto getDpiForWindow = []
+    {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        return user32 != nullptr
+            ? reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow"))
+            : nullptr;
+    }();
+
+    if (getDpiForWindow != nullptr)
+    {
+        const UINT dpi = getDpiForWindow(hwnd);
+        if (dpi != 0)
+        {
+            return dpi;
+        }
+    }
+
+    HDC windowDc = GetDC(hwnd);
+    if (windowDc == nullptr)
+    {
+        return kBaseDpi;
+    }
+
+    const int dpi = GetDeviceCaps(windowDc, LOGPIXELSY);
+    ReleaseDC(hwnd, windowDc);
+    return dpi > 0 ? static_cast<UINT>(dpi) : kBaseDpi;
+}
+
+int ScaleForDpi(int value, UINT dpi)
+{
+    return MulDiv(value, static_cast<int>(dpi), kBaseDpi);
 }
 
 LPCWSTR GetOverlayCursorId(const OverlayState& state, POINT point)
@@ -472,13 +510,16 @@ LRESULT CALLBACK TextEditProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 
-RECT BuildTextEditClientRect(const OverlayState& state, POINT point)
+RECT BuildTextEditClientRect(const OverlayState& state, POINT point, UINT dpi)
 {
     const int selectionWidth = state.selection.right - state.selection.left;
     const int selectionHeight = state.selection.bottom - state.selection.top;
-    const int preferredWidth = std::min(kTextEditMaximumWidth, std::max(kTextEditMinimumWidth, selectionWidth / 2));
-    const int preferredHeight =
-        std::min(kTextEditMaximumHeight, std::max(kTextEditMinimumHeight, selectionHeight / 3));
+    const int minimumWidth = ScaleForDpi(kTextEditMinimumWidthDips, dpi);
+    const int minimumHeight = ScaleForDpi(kTextEditMinimumHeightDips, dpi);
+    const int maximumWidth = ScaleForDpi(kTextEditMaximumWidthDips, dpi);
+    const int maximumHeight = ScaleForDpi(kTextEditMaximumHeightDips, dpi);
+    const int preferredWidth = std::min(maximumWidth, std::max(minimumWidth, selectionWidth / 2));
+    const int preferredHeight = std::min(maximumHeight, std::max(minimumHeight, selectionHeight / 3));
     const int width = std::min(preferredWidth, selectionWidth);
     const int height = std::min(preferredHeight, selectionHeight);
     const LONG left = ClampLong(point.x, state.selection.left, state.selection.right - width);
@@ -538,13 +579,14 @@ void CommitTextEdit(HWND hwnd, OverlayState& state)
 
     std::wstring text = GetWindowTextString(textEdit);
     const POINT position = state.textEditPosition;
+    const int fontSizePixels = state.textEditFontSizePixels;
     CloseTextEdit(state);
     state.isTextToolActive = false;
     state.mode = SelectionMode::None;
 
     if (HasVisibleText(text))
     {
-        AddAnnotation(state, TextAnnotation{position, std::move(text), state.annotationColor});
+        AddAnnotation(state, TextAnnotation{position, std::move(text), state.annotationColor, fontSizePixels});
     }
 
     RenderOverlay(hwnd, state);
@@ -570,8 +612,7 @@ void StartTextEdit(HWND hwnd, OverlayState& state, POINT point)
 {
     CloseTextEdit(state);
 
-    RECT editClientRect = BuildTextEditClientRect(state, point);
-    POINT editScreenPoint{editClientRect.left, editClientRect.top};
+    POINT editScreenPoint = point;
     ClientToScreen(hwnd, &editScreenPoint);
 
     HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
@@ -579,11 +620,11 @@ void StartTextEdit(HWND hwnd, OverlayState& state, POINT point)
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         L"EDIT",
         L"",
-        WS_POPUP | WS_VISIBLE | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
+        WS_POPUP | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
         editScreenPoint.x,
         editScreenPoint.y,
-        editClientRect.right - editClientRect.left,
-        editClientRect.bottom - editClientRect.top,
+        1,
+        1,
         hwnd,
         nullptr,
         instance,
@@ -595,9 +636,15 @@ void StartTextEdit(HWND hwnd, OverlayState& state, POINT point)
         return;
     }
 
+    const UINT dpi = GetWindowDpi(state.textEditHwnd);
+    const RECT editClientRect = BuildTextEditClientRect(state, point, dpi);
+    editScreenPoint = {editClientRect.left, editClientRect.top};
+    ClientToScreen(hwnd, &editScreenPoint);
+
     state.textEditPosition = {editClientRect.left, editClientRect.top};
+    state.textEditFontSizePixels = ScaleForDpi(kTextAnnotationFontSizeDips, dpi);
     state.textEditFont = CreateFontW(
-        -kTextEditFontSizePixels,
+        -state.textEditFontSizePixels,
         0,
         0,
         0,
@@ -618,6 +665,14 @@ void StartTextEdit(HWND hwnd, OverlayState& state, POINT point)
 
     state.textEditBrush = CreateSolidBrush(kTextEditBackgroundColor);
     SetWindowSubclass(state.textEditHwnd, TextEditProc, kTextEditSubclassId, 0);
+    SetWindowPos(
+        state.textEditHwnd,
+        HWND_TOPMOST,
+        editScreenPoint.x,
+        editScreenPoint.y,
+        editClientRect.right - editClientRect.left,
+        editClientRect.bottom - editClientRect.top,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW);
     SetFocus(state.textEditHwnd);
 }
 

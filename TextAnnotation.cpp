@@ -5,7 +5,6 @@
 
 namespace
 {
-constexpr float kTextFontSize = 24.0F;
 constexpr float kTextLayoutWidth = 2000.0F;
 constexpr float kTextLayoutHeight = 2000.0F;
 
@@ -29,7 +28,11 @@ void DrawTextAnnotation(Gdiplus::Graphics& graphics, const TextAnnotation& text,
     }
 
     Gdiplus::FontFamily fontFamily(L"Segoe UI");
-    Gdiplus::Font font(&fontFamily, kTextFontSize, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Font font(
+        &fontFamily,
+        static_cast<Gdiplus::REAL>(text.fontSizePixels),
+        Gdiplus::FontStyleRegular,
+        Gdiplus::UnitPixel);
     Gdiplus::SolidBrush brush(ToGdiplusColor(text.color));
     Gdiplus::StringFormat format;
     format.SetFormatFlags(Gdiplus::StringFormatFlagsNoClip);
