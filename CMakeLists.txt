@@ -13,6 +13,8 @@ add_executable(PrtSc WIN32
     ArrowAnnotation.h
     CaptureToolbar.cpp
     CaptureToolbar.h
+    FrameAnnotation.cpp
+    FrameAnnotation.h
     HotkeyManager.cpp
     HotkeyManager.h
     main.cpp

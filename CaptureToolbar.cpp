@@ -27,6 +27,7 @@ constexpr int kColorButtonId = 3004;
 constexpr int kArrowButtonId = 3005;
 constexpr int kOcrButtonId = 3006;
 constexpr int kTextButtonId = 3007;
+constexpr int kFrameButtonId = 3008;
 constexpr UINT kTooltipInfoSize = TTTOOLINFOW_V1_SIZE;
 
 bool gIsOcrSupported = false;
@@ -46,7 +47,7 @@ bool IsOcrSupported();
 int GetToolbarWidth()
 {
     const int commandButtonCount = IsOcrSupported() ? 4 : 3;
-    constexpr int toolButtonCount = 3;
+    constexpr int toolButtonCount = 4;
     const int buttonCount = commandButtonCount + toolButtonCount;
     return kButtonLeft + kButtonRight + (commandButtonCount * kCommandButtonWidth) +
         (toolButtonCount * kToolButtonWidth) + ((buttonCount - 3) * kButtonGap) + (2 * kSeparatorSpace);
@@ -299,6 +300,9 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         HWND arrowButton = CreateToolbarButton(hwnd, kArrowButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
         AddToolbarTooltip(tooltip, hwnd, arrowButton, L"Draw arrow");
         left += kToolButtonWidth + kButtonGap;
+        HWND frameButton = CreateToolbarButton(hwnd, kFrameButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
+        AddToolbarTooltip(tooltip, hwnd, frameButton, L"Draw frame");
+        left += kToolButtonWidth + kButtonGap;
         HWND textButton = CreateToolbarButton(hwnd, kTextButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
         AddToolbarTooltip(tooltip, hwnd, textButton, L"Add text (Ctrl+T)");
         left += kToolButtonWidth + kButtonGap;
@@ -322,6 +326,7 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         {
             toolbar->AttachTooltip(tooltip);
             toolbar->AttachArrowButton(arrowButton);
+            toolbar->AttachFrameButton(frameButton);
             toolbar->AttachColorButton(colorButton);
         }
         return 0;
@@ -420,6 +425,13 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             }
             return 0;
 
+        case kFrameButtonId:
+            if (HWND owner = GetWindow(hwnd, GW_OWNER))
+            {
+                PostMessageW(owner, kCaptureToolbarFrameMessage, 0, 0);
+            }
+            return 0;
+
         case kTextButtonId:
             if (HWND owner = GetWindow(hwnd, GW_OWNER))
             {
@@ -438,7 +450,7 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         auto* toolbar = GetToolbar(hwnd);
         if (drawItem != nullptr && toolbar != nullptr &&
             (drawItem->CtlID == kColorButtonId || drawItem->CtlID == kArrowButtonId ||
-                drawItem->CtlID == kTextButtonId))
+                drawItem->CtlID == kFrameButtonId || drawItem->CtlID == kTextButtonId))
         {
             UINT buttonState = DFCS_BUTTONPUSH;
             if ((drawItem->itemState & ODS_SELECTED) != 0)
@@ -474,6 +486,33 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 MoveToEx(drawItem->hDC, head.x, head.y, nullptr);
                 LineTo(drawItem->hDC, head.x, head.y + headSize);
 
+                SelectObject(drawItem->hDC, oldPen);
+                DeleteObject(pen);
+
+                if ((drawItem->itemState & ODS_FOCUS) != 0)
+                {
+                    RECT focusRect = drawItem->rcItem;
+                    InflateRect(&focusRect, -3, -3);
+                    DrawFocusRect(drawItem->hDC, &focusRect);
+                }
+
+                return TRUE;
+            }
+
+            if (drawItem->CtlID == kFrameButtonId)
+            {
+                RECT content = drawItem->rcItem;
+                InflateRect(&content, -8, -8);
+                if ((drawItem->itemState & ODS_SELECTED) != 0)
+                {
+                    OffsetRect(&content, 1, 1);
+                }
+
+                HPEN pen = CreatePen(PS_SOLID, 3, toolbar->Color());
+                HGDIOBJ oldPen = SelectObject(drawItem->hDC, pen);
+                HGDIOBJ oldBrush = SelectObject(drawItem->hDC, GetStockObject(NULL_BRUSH));
+                Rectangle(drawItem->hDC, content.left, content.top, content.right, content.bottom);
+                SelectObject(drawItem->hDC, oldBrush);
                 SelectObject(drawItem->hDC, oldPen);
                 DeleteObject(pen);
 
@@ -657,6 +696,7 @@ void CaptureToolbar::Hide()
     tooltip_ = nullptr;
     colorButton_ = nullptr;
     arrowButton_ = nullptr;
+    frameButton_ = nullptr;
 }
 
 void CaptureToolbar::SetColor(COLORREF color)
@@ -669,6 +709,10 @@ void CaptureToolbar::SetColor(COLORREF color)
     if (arrowButton_ != nullptr && IsWindow(arrowButton_))
     {
         InvalidateRect(arrowButton_, nullptr, TRUE);
+    }
+    if (frameButton_ != nullptr && IsWindow(frameButton_))
+    {
+        InvalidateRect(frameButton_, nullptr, TRUE);
     }
 }
 
@@ -686,6 +730,12 @@ void CaptureToolbar::AttachColorButton(HWND button)
 void CaptureToolbar::AttachArrowButton(HWND button)
 {
     arrowButton_ = button;
+    SetColor(color_);
+}
+
+void CaptureToolbar::AttachFrameButton(HWND button)
+{
+    frameButton_ = button;
     SetColor(color_);
 }
 

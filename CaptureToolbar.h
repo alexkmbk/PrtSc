@@ -11,6 +11,7 @@ constexpr UINT kCaptureToolbarOcrMessage = WM_APP + 105;
 constexpr UINT kCaptureToolbarUndoAnnotationMessage = WM_APP + 106;
 constexpr UINT kCaptureToolbarRedoAnnotationMessage = WM_APP + 107;
 constexpr UINT kCaptureToolbarTextMessage = WM_APP + 108;
+constexpr UINT kCaptureToolbarFrameMessage = WM_APP + 109;
 
 void InitializeCaptureToolbarOcrSupport();
 
@@ -29,6 +30,7 @@ public:
     void AttachTooltip(HWND tooltip);
     void AttachColorButton(HWND button);
     void AttachArrowButton(HWND button);
+    void AttachFrameButton(HWND button);
     HWND Tooltip() const;
     COLORREF Color() const;
 
@@ -37,5 +39,6 @@ private:
     HWND tooltip_ = nullptr;
     HWND colorButton_ = nullptr;
     HWND arrowButton_ = nullptr;
+    HWND frameButton_ = nullptr;
     COLORREF color_ = RGB(255, 0, 0);
 };

@@ -27,6 +27,10 @@ void MoveAnnotation(AnnotationObject& annotationObject, LONG dx, LONG dy)
             {
                 MoveArrow(annotation, dx, dy);
             }
+            else if constexpr (std::is_same_v<Annotation, FrameAnnotation>)
+            {
+                MoveFrame(annotation, dx, dy);
+            }
             else if constexpr (std::is_same_v<Annotation, TextAnnotation>)
             {
                 MoveTextAnnotation(annotation, dx, dy);
@@ -60,6 +64,10 @@ void DrawAnnotation(Gdiplus::Graphics& graphics, const AnnotationObject& annotat
             if constexpr (std::is_same_v<Annotation, ArrowAnnotation>)
             {
                 DrawArrow(graphics, annotation, offsetX, offsetY);
+            }
+            else if constexpr (std::is_same_v<Annotation, FrameAnnotation>)
+            {
+                DrawFrame(graphics, annotation, offsetX, offsetY);
             }
             else if constexpr (std::is_same_v<Annotation, TextAnnotation>)
             {

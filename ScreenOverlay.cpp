@@ -43,6 +43,7 @@ enum class SelectionMode
     Create,
     Move,
     Arrow,
+    Frame,
     Text,
 };
 
@@ -93,6 +94,7 @@ struct OverlayState
     std::vector<AnnotationObject> annotationObjects;
     std::vector<AnnotationObject> previousAnnotationObjects;
     ArrowAnnotation previewArrow{};
+    FrameAnnotation previewFrame{};
     HWND textEditHwnd = nullptr;
     HFONT textEditFont = nullptr;
     HBRUSH textEditBrush = nullptr;
@@ -101,8 +103,10 @@ struct OverlayState
     int currentAnnotationIndex = -1;
     SelectionMode mode = SelectionMode::None;
     bool isArrowToolActive = false;
+    bool isFrameToolActive = false;
     bool isTextToolActive = false;
     bool hasPreviewArrow = false;
+    bool hasPreviewFrame = false;
     bool hasSelection = false;
     bool isMouseDown = false;
     bool isDragging = false;
@@ -162,7 +166,8 @@ LPCWSTR GetOverlayCursorId(const OverlayState& state, POINT point)
         return IDC_IBEAM;
     }
 
-    if (state.isArrowToolActive || state.mode == SelectionMode::Arrow)
+    if (state.isArrowToolActive || state.isFrameToolActive || state.mode == SelectionMode::Arrow ||
+        state.mode == SelectionMode::Frame)
     {
         return IDC_ARROW;
     }
@@ -385,6 +390,10 @@ void RenderOverlay(HWND hwnd, OverlayState& state)
             if (state.hasPreviewArrow)
             {
                 DrawArrow(graphics, state.previewArrow);
+            }
+            if (state.hasPreviewFrame)
+            {
+                DrawFrame(graphics, state.previewFrame);
             }
         }
 
@@ -1216,6 +1225,7 @@ bool HideCurrentAnnotation(OverlayState& state)
     state.annotationObjects[static_cast<size_t>(state.currentAnnotationIndex)].isVisible = false;
     ResetAnnotationUndoState(state);
     state.hasPreviewArrow = false;
+    state.hasPreviewFrame = false;
     return true;
 }
 
@@ -1236,6 +1246,7 @@ bool ShowNextAnnotation(OverlayState& state)
     annotationObject.isVisible = true;
     state.currentAnnotationIndex = nextAnnotationIndex;
     state.hasPreviewArrow = false;
+    state.hasPreviewFrame = false;
     return true;
 }
 
@@ -1324,7 +1335,25 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         {
             state->toolbar.Hide();
             state->isArrowToolActive = true;
+            state->isFrameToolActive = false;
             state->isTextToolActive = false;
+            state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
+            CloseTextEdit(*state);
+            state->mode = SelectionMode::None;
+            SetCursor(LoadCursorW(nullptr, IDC_CROSS));
+        }
+        return 0;
+
+    case kCaptureToolbarFrameMessage:
+        if (state != nullptr && state->hasSelection)
+        {
+            state->toolbar.Hide();
+            state->isFrameToolActive = true;
+            state->isArrowToolActive = false;
+            state->isTextToolActive = false;
+            state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
             CloseTextEdit(*state);
             state->mode = SelectionMode::None;
             SetCursor(LoadCursorW(nullptr, IDC_CROSS));
@@ -1337,7 +1366,9 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->toolbar.Hide();
             state->isTextToolActive = true;
             state->isArrowToolActive = false;
+            state->isFrameToolActive = false;
             state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
             state->mode = SelectionMode::Text;
             SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
         }
@@ -1376,7 +1407,9 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     state->toolbar.Hide();
                     state->isTextToolActive = true;
                     state->isArrowToolActive = false;
+                    state->isFrameToolActive = false;
                     state->hasPreviewArrow = false;
+                    state->hasPreviewFrame = false;
                     state->mode = SelectionMode::Text;
                     SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
                 }
@@ -1415,6 +1448,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             {
                 state->toolbar.Hide();
                 state->hasPreviewArrow = false;
+                state->hasPreviewFrame = false;
                 if (IsPointInsideRect(point, state->selection))
                 {
                     state->mode = SelectionMode::Text;
@@ -1437,6 +1471,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->previousSelection = state->selection;
             state->previousAnnotationObjects = state->annotationObjects;
             state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
             state->toolbar.Hide();
 
             if (state->isArrowToolActive && state->hasSelection)
@@ -1444,6 +1479,21 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 if (IsPointInsideRect(point, state->selection))
                 {
                     state->mode = SelectionMode::Arrow;
+                }
+                else
+                {
+                    state->isMouseDown = false;
+                    state->isDragging = false;
+                    state->mode = SelectionMode::None;
+                    ShowToolbarForSelection(hwnd, *state);
+                    return 0;
+                }
+            }
+            else if (state->isFrameToolActive && state->hasSelection)
+            {
+                if (IsPointInsideRect(point, state->selection))
+                {
+                    state->mode = SelectionMode::Frame;
                 }
                 else
                 {
@@ -1483,6 +1533,18 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     state->isDragging = true;
                     state->hasPreviewArrow = true;
                     state->previewArrow = {state->dragStart, arrowEnd, state->annotationColor};
+                    RenderOverlayThrottled(hwnd, *state);
+                }
+            }
+            else if (state->mode == SelectionMode::Frame && state->hasSelection)
+            {
+                const POINT frameEnd = ClampPointToRect(current, state->selection);
+                const RECT bounds = NormalizeRect(state->dragStart, frameEnd);
+                if (IsRectVisible(bounds))
+                {
+                    state->isDragging = true;
+                    state->hasPreviewFrame = true;
+                    state->previewFrame = {bounds, state->annotationColor};
                     RenderOverlayThrottled(hwnd, *state);
                 }
             }
@@ -1526,8 +1588,11 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 
             const bool wasDragging = state->isDragging;
             const bool wasDrawingArrow = state->mode == SelectionMode::Arrow;
+            const bool wasDrawingFrame = state->mode == SelectionMode::Frame;
             const bool hadPreviewArrow = state->hasPreviewArrow;
+            const bool hadPreviewFrame = state->hasPreviewFrame;
             const ArrowAnnotation completedArrow = state->previewArrow;
+            const FrameAnnotation completedFrame = state->previewFrame;
 
             if (GetCapture() == hwnd)
             {
@@ -1541,6 +1606,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 ResetAnnotationUndoState(*state);
                 state->hasSelection = IsRectVisible(state->selection);
                 state->hasPreviewArrow = false;
+                state->hasPreviewFrame = false;
                 RenderOverlay(hwnd, *state);
                 if (state->hasSelection)
                 {
@@ -1555,6 +1621,11 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     AddAnnotation(*state, completedArrow);
                     state->hasPreviewArrow = false;
                 }
+                else if (wasDrawingFrame && hadPreviewFrame)
+                {
+                    AddAnnotation(*state, completedFrame);
+                    state->hasPreviewFrame = false;
+                }
                 RenderOverlay(hwnd, *state);
                 ShowToolbarForSelection(hwnd, *state);
             }
@@ -1562,8 +1633,10 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isMouseDown = false;
             state->isDragging = false;
             state->isArrowToolActive = false;
+            state->isFrameToolActive = false;
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
             state->mode = SelectionMode::None;
         }
         return 0;
@@ -1584,6 +1657,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isMouseDown = false;
             state->isDragging = false;
             state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
             state->mode = SelectionMode::None;
             RenderOverlay(hwnd, *state);
         }
