@@ -5,7 +5,7 @@
 
 namespace
 {
-constexpr float kFrameWidth = 4.0F;
+constexpr float kFrameWidth = 4.5F;
 
 Gdiplus::Color ToGdiplusColor(COLORREF color)
 {
