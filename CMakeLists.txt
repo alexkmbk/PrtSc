@@ -1,8 +1,14 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(PrtSc
-    VERSION 0.5.0
+    VERSION 1.0.0
     LANGUAGES CXX
+)
+
+configure_file(
+    PrtScVersion.h.in
+    "${CMAKE_CURRENT_BINARY_DIR}/PrtScVersion.h"
+    @ONLY
 )
 
 add_executable(PrtSc WIN32
@@ -21,6 +27,7 @@ add_executable(PrtSc WIN32
     OcrEngine.cpp
     OcrEngine.h
     PrtSc.rc
+    "${CMAKE_CURRENT_BINARY_DIR}/PrtScVersion.h"
     resource.h
     ScreenOverlay.cpp
     ScreenOverlay.h
@@ -32,6 +39,10 @@ add_executable(PrtSc WIN32
     SysTrayIcon.h
     TextAnnotation.cpp
     TextAnnotation.h
+)
+
+target_include_directories(PrtSc PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}"
 )
 
 target_compile_features(PrtSc PRIVATE cxx_std_23)

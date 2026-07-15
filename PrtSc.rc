@@ -1,5 +1,40 @@
 #include <windows.h>
 
 #include "resource.h"
+#include "PrtScVersion.h"
 
 IDI_PRTSC_APP ICON "assets/app-icon/PrtSc.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION PRTSC_VERSION_MAJOR,PRTSC_VERSION_MINOR,PRTSC_VERSION_PATCH,0
+ PRODUCTVERSION PRTSC_VERSION_MAJOR,PRTSC_VERSION_MINOR,PRTSC_VERSION_PATCH,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "alexkmbk\0"
+            VALUE "FileDescription", "PrtSc screenshot tool\0"
+            VALUE "FileVersion", PRTSC_VERSION_STRING "\0"
+            VALUE "InternalName", "PrtSc\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 alexkmbk\0"
+            VALUE "OriginalFilename", "PrtSc.exe\0"
+            VALUE "ProductName", "PrtSc\0"
+            VALUE "ProductVersion", PRTSC_VERSION_STRING "\0"
+        END
+    END
+
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
