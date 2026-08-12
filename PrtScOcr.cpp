@@ -110,32 +110,31 @@ bool RecognizeBitmapTextOnCurrentThread(HBITMAP bitmap, std::wstring& text)
         return false;
     }
 
-    const std::filesystem::path tempPath = MakeTempPngPath();
-    if (tempPath.empty() || !SaveBitmapAsPng(bitmap, tempPath))
-    {
-        return false;
-    }
-
+    std::filesystem::path tempPath;
     bool recognized = false;
     bool apartmentInitialized = false;
     try
     {
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        apartmentInitialized = true;
-
-        auto ocrEngine = winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromUserProfileLanguages();
-        if (ocrEngine != nullptr)
+        tempPath = MakeTempPngPath();
+        if (!tempPath.empty() && SaveBitmapAsPng(bitmap, tempPath))
         {
-            auto file = winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(tempPath.c_str()).get();
-            auto stream = file.OpenAsync(winrt::Windows::Storage::FileAccessMode::Read).get();
-            auto decoder = winrt::Windows::Graphics::Imaging::BitmapDecoder::CreateAsync(stream).get();
-            auto softwareBitmap = decoder.GetSoftwareBitmapAsync(
-                winrt::Windows::Graphics::Imaging::BitmapPixelFormat::Bgra8,
-                winrt::Windows::Graphics::Imaging::BitmapAlphaMode::Premultiplied).get();
-            auto result = ocrEngine.RecognizeAsync(softwareBitmap).get();
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            apartmentInitialized = true;
 
-            text = ReadTextFromResult(result);
-            recognized = true;
+            auto ocrEngine = winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromUserProfileLanguages();
+            if (ocrEngine != nullptr)
+            {
+                auto file = winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(tempPath.c_str()).get();
+                auto stream = file.OpenAsync(winrt::Windows::Storage::FileAccessMode::Read).get();
+                auto decoder = winrt::Windows::Graphics::Imaging::BitmapDecoder::CreateAsync(stream).get();
+                auto softwareBitmap = decoder.GetSoftwareBitmapAsync(
+                    winrt::Windows::Graphics::Imaging::BitmapPixelFormat::Bgra8,
+                    winrt::Windows::Graphics::Imaging::BitmapAlphaMode::Premultiplied).get();
+                auto result = ocrEngine.RecognizeAsync(softwareBitmap).get();
+
+                text = ReadTextFromResult(result);
+                recognized = true;
+            }
         }
     }
     catch (...)
@@ -144,27 +143,41 @@ bool RecognizeBitmapTextOnCurrentThread(HBITMAP bitmap, std::wstring& text)
         text.clear();
     }
 
-    DeleteFileW(tempPath.c_str());
     if (apartmentInitialized)
     {
+        winrt::clear_factory_cache();
         winrt::uninit_apartment();
+    }
+
+    if (!tempPath.empty())
+    {
+        DeleteFileW(tempPath.c_str());
     }
     return recognized;
 }
 
 bool RecognizeBitmapText(HBITMAP bitmap, std::wstring& text)
 {
-    bool recognized = false;
-    std::wstring recognizedText;
-
-    std::thread worker([&]()
+    text.clear();
+    try
     {
-        recognized = RecognizeBitmapTextOnCurrentThread(bitmap, recognizedText);
-    });
-    worker.join();
+        bool recognized = false;
+        std::wstring recognizedText;
 
-    text = std::move(recognizedText);
-    return recognized;
+        std::thread worker([&]()
+        {
+            recognized = RecognizeBitmapTextOnCurrentThread(bitmap, recognizedText);
+        });
+        worker.join();
+
+        text = std::move(recognizedText);
+        return recognized;
+    }
+    catch (...)
+    {
+        text.clear();
+        return false;
+    }
 }
 
 PWSTR CopyTextForCaller(const std::wstring& text)
@@ -189,13 +202,20 @@ extern "C" __declspec(dllexport) BOOL WINAPI PrtScOcrRecognizeBitmapText(HBITMAP
     }
 
     *recognizedText = nullptr;
-
-    std::wstring text;
-    if (!RecognizeBitmapText(bitmap, text))
+    try
     {
+        std::wstring text;
+        if (!RecognizeBitmapText(bitmap, text))
+        {
+            return FALSE;
+        }
+
+        *recognizedText = CopyTextForCaller(text);
+        return *recognizedText != nullptr;
+    }
+    catch (...)
+    {
+        *recognizedText = nullptr;
         return FALSE;
     }
-
-    *recognizedText = CopyTextForCaller(text);
-    return *recognizedText != nullptr;
 }

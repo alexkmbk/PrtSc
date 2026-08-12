@@ -520,9 +520,10 @@ RECT BuildTextEditClientRect(const OverlayState& state, POINT point, UINT dpi)
     const int maximumHeight = ScaleForDpi(kTextEditMaximumHeightDips, dpi);
     const int preferredWidth = std::min(maximumWidth, std::max(minimumWidth, selectionWidth / 2));
     const int preferredHeight = std::min(maximumHeight, std::max(minimumHeight, selectionHeight / 3));
-    const int width = std::min(preferredWidth, selectionWidth);
     const int height = std::min(preferredHeight, selectionHeight);
-    const LONG left = ClampLong(point.x, state.selection.left, state.selection.right - width);
+    const LONG left = ClampLong(point.x, state.selection.left, state.selection.right - 1);
+    const int availableWidth = state.selection.right - left;
+    const int width = std::min(preferredWidth, availableWidth);
     const LONG top = ClampLong(point.y, state.selection.top, state.selection.bottom - height);
 
     return {
