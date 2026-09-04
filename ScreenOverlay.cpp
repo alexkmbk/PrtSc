@@ -34,15 +34,31 @@ constexpr int kTextEditMinimumWidthDips = 160;
 constexpr int kTextEditMinimumHeightDips = 56;
 constexpr int kTextEditMaximumWidthDips = 360;
 constexpr int kTextEditMaximumHeightDips = 140;
+constexpr LONG kSelectionResizeGripPixels = 7;
+constexpr LONG kMinimumSelectionSizePixels = 16;
 
 enum class SelectionMode
 {
     None,
     Create,
     Move,
+    Resize,
     Arrow,
     Frame,
     Text,
+};
+
+enum class ResizeHandle
+{
+    None,
+    Left,
+    Top,
+    Right,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 };
 
 struct OverlayState
@@ -82,6 +98,7 @@ struct OverlayState
     COLORREF annotationColor = RGB(255, 0, 0);
     int currentAnnotationIndex = -1;
     SelectionMode mode = SelectionMode::None;
+    ResizeHandle resizeHandle = ResizeHandle::None;
     bool isArrowToolActive = false;
     bool isFrameToolActive = false;
     bool isTextToolActive = false;
@@ -171,16 +188,92 @@ int ScaleForDpi(int value, UINT dpi)
     return MulDiv(value, static_cast<int>(dpi), kBaseDpi);
 }
 
+ResizeHandle GetSelectionResizeHandle(const OverlayState& state, POINT point)
+{
+    if (!state.hasSelection)
+    {
+        return ResizeHandle::None;
+    }
+
+    const RECT& selection = state.selection;
+    const LONG grip = kSelectionResizeGripPixels;
+    const bool withinHorizontalRange = point.x >= selection.left - grip && point.x <= selection.right + grip;
+    const bool withinVerticalRange = point.y >= selection.top - grip && point.y <= selection.bottom + grip;
+    const bool nearLeft = withinVerticalRange && point.x >= selection.left - grip && point.x <= selection.left + grip;
+    const bool nearRight = withinVerticalRange && point.x >= selection.right - grip && point.x <= selection.right + grip;
+    const bool nearTop = withinHorizontalRange && point.y >= selection.top - grip && point.y <= selection.top + grip;
+    const bool nearBottom = withinHorizontalRange && point.y >= selection.bottom - grip && point.y <= selection.bottom + grip;
+
+    if (nearTop && nearLeft)
+    {
+        return ResizeHandle::TopLeft;
+    }
+    if (nearTop && nearRight)
+    {
+        return ResizeHandle::TopRight;
+    }
+    if (nearBottom && nearLeft)
+    {
+        return ResizeHandle::BottomLeft;
+    }
+    if (nearBottom && nearRight)
+    {
+        return ResizeHandle::BottomRight;
+    }
+    if (nearLeft)
+    {
+        return ResizeHandle::Left;
+    }
+    if (nearRight)
+    {
+        return ResizeHandle::Right;
+    }
+    if (nearTop)
+    {
+        return ResizeHandle::Top;
+    }
+    if (nearBottom)
+    {
+        return ResizeHandle::Bottom;
+    }
+    return ResizeHandle::None;
+}
+
+LPCWSTR GetResizeCursorId(ResizeHandle handle)
+{
+    switch (handle)
+    {
+    case ResizeHandle::Left:
+    case ResizeHandle::Right:
+        return IDC_SIZEWE;
+
+    case ResizeHandle::Top:
+    case ResizeHandle::Bottom:
+        return IDC_SIZENS;
+
+    case ResizeHandle::TopLeft:
+    case ResizeHandle::BottomRight:
+        return IDC_SIZENWSE;
+
+    case ResizeHandle::TopRight:
+    case ResizeHandle::BottomLeft:
+        return IDC_SIZENESW;
+
+    default:
+        return IDC_ARROW;
+    }
+}
+
 LPCWSTR GetOverlayCursorId(const OverlayState& state, POINT point)
 {
-    if (!state.hasSelection || !IsPointInsideRect(point, state.selection))
+    if (!state.hasSelection)
     {
         return IDC_CROSS;
     }
 
     if (state.isTextToolActive)
     {
-        return IDC_IBEAM;
+        return IsPointInsideRect(point, state.selection) ? IDC_IBEAM : IDC_CROSS;
     }
 
     if (state.isArrowToolActive || state.isFrameToolActive || state.mode == SelectionMode::Arrow ||
@@ -189,7 +282,15 @@ LPCWSTR GetOverlayCursorId(const OverlayState& state, POINT point)
         return IDC_ARROW;
     }
 
-    return IDC_SIZEALL;
+    const ResizeHandle resizeHandle = state.mode == SelectionMode::Resize
+        ? state.resizeHandle
+        : GetSelectionResizeHandle(state, point);
+    if (resizeHandle != ResizeHandle::None)
+    {
+        return GetResizeCursorId(resizeHandle);
+    }
+
+    return IsPointInsideRect(point, state.selection) ? IDC_SIZEALL : IDC_CROSS;
 }
 
 bool IsCtrlPressed()
@@ -403,16 +504,25 @@ void RenderOverlay(HWND hwnd, OverlayState& state)
         if (state.hasGdiplus)
         {
             Gdiplus::Graphics graphics(memoryDc);
-            DrawAnnotations(graphics, state.annotationObjects);
-            if (state.hasPreviewArrow)
+            if (state.hasSelection)
             {
-                DrawArrow(graphics, state.previewArrow);
+                graphics.SetClip(Gdiplus::Rect(
+                    state.selection.left,
+                    state.selection.top,
+                    state.selection.right - state.selection.left,
+                    state.selection.bottom - state.selection.top));
+                DrawAnnotations(graphics, state.annotationObjects);
+                if (state.hasPreviewArrow)
+                {
+                    DrawArrow(graphics, state.previewArrow);
+                }
+                if (state.hasPreviewFrame)
+                {
+                    DrawFrame(graphics, state.previewFrame);
+                }
+                state.textEditor.Draw(graphics);
+                graphics.ResetClip();
             }
-            if (state.hasPreviewFrame)
-            {
-                DrawFrame(graphics, state.previewFrame);
-            }
-            state.textEditor.Draw(graphics);
         }
 
         POINT sourcePoint{};
@@ -480,6 +590,34 @@ RECT BuildTextEditClientRect(const OverlayState& state, POINT point, UINT dpi)
         left + width,
         top + height,
     };
+}
+
+RECT ResizeSelection(const RECT& selection, POINT point, ResizeHandle handle, SIZE overlaySize)
+{
+    RECT resized = selection;
+
+    if (handle == ResizeHandle::Left || handle == ResizeHandle::TopLeft || handle == ResizeHandle::BottomLeft)
+    {
+        const LONG maximumLeft = std::max(0L, selection.right - kMinimumSelectionSizePixels);
+        resized.left = ClampLong(point.x, 0, maximumLeft);
+    }
+    if (handle == ResizeHandle::Right || handle == ResizeHandle::TopRight || handle == ResizeHandle::BottomRight)
+    {
+        const LONG minimumRight = std::min(static_cast<LONG>(overlaySize.cx), selection.left + kMinimumSelectionSizePixels);
+        resized.right = ClampLong(point.x, minimumRight, static_cast<LONG>(overlaySize.cx));
+    }
+    if (handle == ResizeHandle::Top || handle == ResizeHandle::TopLeft || handle == ResizeHandle::TopRight)
+    {
+        const LONG maximumTop = std::max(0L, selection.bottom - kMinimumSelectionSizePixels);
+        resized.top = ClampLong(point.y, 0, maximumTop);
+    }
+    if (handle == ResizeHandle::Bottom || handle == ResizeHandle::BottomLeft || handle == ResizeHandle::BottomRight)
+    {
+        const LONG minimumBottom = std::min(static_cast<LONG>(overlaySize.cy), selection.top + kMinimumSelectionSizePixels);
+        resized.bottom = ClampLong(point.y, minimumBottom, static_cast<LONG>(overlaySize.cy));
+    }
+
+    return resized;
 }
 
 void CloseTextEdit(HWND hwnd, OverlayState& state)
@@ -1425,6 +1563,8 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
             state->toolbar.Hide();
+            const ResizeHandle resizeHandle = GetSelectionResizeHandle(*state, point);
+            state->resizeHandle = ResizeHandle::None;
 
             if (state->isArrowToolActive && state->hasSelection)
             {
@@ -1455,6 +1595,12 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     ShowToolbarForSelection(hwnd, *state);
                     return 0;
                 }
+            }
+            else if (resizeHandle != ResizeHandle::None)
+            {
+                state->mode = SelectionMode::Resize;
+                state->resizeHandle = resizeHandle;
+                SetCursor(LoadCursorW(nullptr, GetResizeCursorId(resizeHandle)));
             }
             else if (state->hasSelection && IsPointInsideRect(point, state->selection))
             {
@@ -1508,6 +1654,16 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     state->previousAnnotationObjects,
                     state->selection.left - state->previousSelection.left,
                     state->selection.top - state->previousSelection.top);
+                RenderOverlayThrottled(hwnd, *state);
+            }
+            else if (state->mode == SelectionMode::Resize && state->hasSelection)
+            {
+                state->isDragging = true;
+                state->selection = ResizeSelection(
+                    state->previousSelection,
+                    current,
+                    state->resizeHandle,
+                    state->size);
                 RenderOverlayThrottled(hwnd, *state);
             }
             else if (state->mode == SelectionMode::Create)
@@ -1589,6 +1745,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->resizeHandle = ResizeHandle::None;
             state->mode = SelectionMode::None;
         }
         return 0;
@@ -1600,6 +1757,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isDragging = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->resizeHandle = ResizeHandle::None;
             state->mode = SelectionMode::None;
             RenderOverlay(hwnd, *state);
         }
