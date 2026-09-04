@@ -37,6 +37,8 @@ add_executable(PrtSc WIN32
     SettingsDialog.h
     SysTrayIcon.cpp
     SysTrayIcon.h
+    TextEditor.cpp
+    TextEditor.h
     TextAnnotation.cpp
     TextAnnotation.h
 )

@@ -4,6 +4,7 @@
 #include "CaptureToolbar.h"
 #include "OcrEngine.h"
 #include "Settings.h"
+#include "TextEditor.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -28,14 +29,11 @@ constexpr uint32_t kDimPixel = (static_cast<uint32_t>(kOverlayAlpha) << 24);
 constexpr uint32_t kBorderPixel = 0xFFFFFFFF;
 constexpr ULONGLONG kRenderThrottleMilliseconds = 16;
 constexpr int kBaseDpi = 96;
-constexpr UINT kTextEditCommitMessage = WM_APP + 200;
-constexpr UINT kTextEditCancelMessage = WM_APP + 201;
-constexpr UINT_PTR kTextEditSubclassId = 1;
+constexpr UINT_PTR kTextCaretTimerId = 1;
 constexpr int kTextEditMinimumWidthDips = 160;
 constexpr int kTextEditMinimumHeightDips = 56;
 constexpr int kTextEditMaximumWidthDips = 360;
 constexpr int kTextEditMaximumHeightDips = 140;
-constexpr COLORREF kTextEditBackgroundColor = RGB(255, 255, 255);
 
 enum class SelectionMode
 {
@@ -54,21 +52,6 @@ struct OverlayState
         if (renderBitmap != nullptr)
         {
             DeleteObject(renderBitmap);
-        }
-
-        if (textEditHwnd != nullptr && IsWindow(textEditHwnd))
-        {
-            DestroyWindow(textEditHwnd);
-        }
-
-        if (textEditFont != nullptr)
-        {
-            DeleteObject(textEditFont);
-        }
-
-        if (textEditBrush != nullptr)
-        {
-            DeleteObject(textEditBrush);
         }
 
         if (hasGdiplus)
@@ -95,11 +78,7 @@ struct OverlayState
     std::vector<AnnotationObject> previousAnnotationObjects;
     ArrowAnnotation previewArrow{};
     FrameAnnotation previewFrame{};
-    HWND textEditHwnd = nullptr;
-    HFONT textEditFont = nullptr;
-    HBRUSH textEditBrush = nullptr;
-    POINT textEditPosition{};
-    int textEditFontSizePixels = kTextAnnotationFontSizeDips;
+    TextEditor textEditor{};
     COLORREF annotationColor = RGB(255, 0, 0);
     int currentAnnotationIndex = -1;
     SelectionMode mode = SelectionMode::None;
@@ -433,6 +412,7 @@ void RenderOverlay(HWND hwnd, OverlayState& state)
             {
                 DrawFrame(graphics, state.previewFrame);
             }
+            state.textEditor.Draw(graphics);
         }
 
         POINT sourcePoint{};
@@ -478,38 +458,6 @@ void ShowToolbarForSelection(HWND hwnd, OverlayState& state)
     state.toolbar.Show(hwnd, anchorPoint, state.annotationColor);
 }
 
-LRESULT CALLBACK TextEditProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
-{
-    HWND owner = GetWindow(hwnd, GW_OWNER);
-
-    if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
-    {
-        if (wparam == VK_ESCAPE)
-        {
-            if (owner != nullptr)
-            {
-                PostMessageW(owner, kTextEditCancelMessage, 0, 0);
-            }
-            return 0;
-        }
-
-        if (wparam == VK_RETURN && IsCtrlPressed())
-        {
-            if (owner != nullptr)
-            {
-                PostMessageW(owner, kTextEditCommitMessage, 0, 0);
-            }
-            return 0;
-        }
-    }
-    else if (message == WM_NCDESTROY)
-    {
-        RemoveWindowSubclass(hwnd, TextEditProc, kTextEditSubclassId);
-    }
-
-    return DefSubclassProc(hwnd, message, wparam, lparam);
-}
-
 RECT BuildTextEditClientRect(const OverlayState& state, POINT point, UINT dpi)
 {
     const int selectionWidth = state.selection.right - state.selection.left;
@@ -534,54 +482,23 @@ RECT BuildTextEditClientRect(const OverlayState& state, POINT point, UINT dpi)
     };
 }
 
-void CloseTextEdit(OverlayState& state)
+void CloseTextEdit(HWND hwnd, OverlayState& state)
 {
-    HWND textEdit = state.textEditHwnd;
-    state.textEditHwnd = nullptr;
-    if (textEdit != nullptr && IsWindow(textEdit))
-    {
-        DestroyWindow(textEdit);
-    }
-
-    if (state.textEditFont != nullptr)
-    {
-        DeleteObject(state.textEditFont);
-        state.textEditFont = nullptr;
-    }
-
-    if (state.textEditBrush != nullptr)
-    {
-        DeleteObject(state.textEditBrush);
-        state.textEditBrush = nullptr;
-    }
-}
-
-std::wstring GetWindowTextString(HWND hwnd)
-{
-    const int length = GetWindowTextLengthW(hwnd);
-    if (length <= 0)
-    {
-        return {};
-    }
-
-    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
-    const int copied = GetWindowTextW(hwnd, text.data(), length + 1);
-    text.resize(static_cast<size_t>(std::max(copied, 0)));
-    return text;
+    KillTimer(hwnd, kTextCaretTimerId);
+    state.textEditor.Close();
 }
 
 void CommitTextEdit(HWND hwnd, OverlayState& state)
 {
-    HWND textEdit = state.textEditHwnd;
-    if (textEdit == nullptr || !IsWindow(textEdit))
+    if (!state.textEditor.IsActive())
     {
         return;
     }
 
-    std::wstring text = GetWindowTextString(textEdit);
-    const POINT position = state.textEditPosition;
-    const int fontSizePixels = state.textEditFontSizePixels;
-    CloseTextEdit(state);
+    std::wstring text = state.textEditor.Text();
+    const POINT position = state.textEditor.Position();
+    const int fontSizePixels = state.textEditor.FontSizePixels();
+    CloseTextEdit(hwnd, state);
     state.isTextToolActive = false;
     state.mode = SelectionMode::None;
 
@@ -599,7 +516,7 @@ void CommitTextEdit(HWND hwnd, OverlayState& state)
 
 void CancelTextEdit(HWND hwnd, OverlayState& state)
 {
-    CloseTextEdit(state);
+    CloseTextEdit(hwnd, state);
     state.isTextToolActive = false;
     state.mode = SelectionMode::None;
     RenderOverlay(hwnd, state);
@@ -611,70 +528,22 @@ void CancelTextEdit(HWND hwnd, OverlayState& state)
 
 void StartTextEdit(HWND hwnd, OverlayState& state, POINT point)
 {
-    CloseTextEdit(state);
+    CloseTextEdit(hwnd, state);
 
-    POINT editScreenPoint = point;
-    ClientToScreen(hwnd, &editScreenPoint);
-
-    HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
-    state.textEditHwnd = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-        L"EDIT",
-        L"",
-        WS_POPUP | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-        editScreenPoint.x,
-        editScreenPoint.y,
-        1,
-        1,
-        hwnd,
-        nullptr,
-        instance,
-        nullptr);
-    if (state.textEditHwnd == nullptr)
-    {
-        state.isTextToolActive = false;
-        ShowToolbarForSelection(hwnd, state);
-        return;
-    }
-
-    const UINT dpi = GetWindowDpi(state.textEditHwnd);
+    const UINT dpi = GetWindowDpi(hwnd);
     const RECT editClientRect = BuildTextEditClientRect(state, point, dpi);
-    editScreenPoint = {editClientRect.left, editClientRect.top};
-    ClientToScreen(hwnd, &editScreenPoint);
-
-    state.textEditPosition = {editClientRect.left, editClientRect.top};
-    state.textEditFontSizePixels = ScaleForDpi(kTextAnnotationFontSizeDips, dpi);
-    state.textEditFont = CreateFontW(
-        -state.textEditFontSizePixels,
-        0,
-        0,
-        0,
-        FW_NORMAL,
-        FALSE,
-        FALSE,
-        FALSE,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_DONTCARE,
-        L"Segoe UI");
-    if (state.textEditFont != nullptr)
+    state.textEditor.Start(
+        {editClientRect.left, editClientRect.top},
+        editClientRect,
+        state.annotationColor,
+        ScaleForDpi(kTextAnnotationFontSizeDips, dpi));
+    const UINT caretBlinkTime = GetCaretBlinkTime();
+    if (caretBlinkTime != INFINITE)
     {
-        SendMessageW(state.textEditHwnd, WM_SETFONT, reinterpret_cast<WPARAM>(state.textEditFont), TRUE);
+        SetTimer(hwnd, kTextCaretTimerId, std::max(caretBlinkTime, 100U), nullptr);
     }
-
-    state.textEditBrush = CreateSolidBrush(kTextEditBackgroundColor);
-    SetWindowSubclass(state.textEditHwnd, TextEditProc, kTextEditSubclassId, 0);
-    SetWindowPos(
-        state.textEditHwnd,
-        HWND_TOPMOST,
-        editScreenPoint.x,
-        editScreenPoint.y,
-        editClientRect.right - editClientRect.left,
-        editClientRect.bottom - editClientRect.top,
-        SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    SetFocus(state.textEditHwnd);
+    SetFocus(hwnd);
+    RenderOverlay(hwnd, state);
 }
 
 POINT ClientPointToScreen(HWND hwnd, POINT point)
@@ -1330,20 +1199,6 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 
     switch (message)
     {
-    case kTextEditCommitMessage:
-        if (state != nullptr)
-        {
-            CommitTextEdit(hwnd, *state);
-        }
-        return 0;
-
-    case kTextEditCancelMessage:
-        if (state != nullptr)
-        {
-            CancelTextEdit(hwnd, *state);
-        }
-        return 0;
-
     case kCaptureToolbarCopyMessage:
         if (state != nullptr)
         {
@@ -1395,7 +1250,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
-            CloseTextEdit(*state);
+            CloseTextEdit(hwnd, *state);
             state->mode = SelectionMode::None;
             SetCursor(LoadCursorW(nullptr, IDC_CROSS));
         }
@@ -1410,7 +1265,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
-            CloseTextEdit(*state);
+            CloseTextEdit(hwnd, *state);
             state->mode = SelectionMode::None;
             SetCursor(LoadCursorW(nullptr, IDC_CROSS));
         }
@@ -1444,6 +1299,26 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
+        if (state != nullptr && state->textEditor.IsActive())
+        {
+            TextEditorCommand command = TextEditorCommand::None;
+            if (state->textEditor.HandleKeyDown(wparam, IsCtrlPressed(), command))
+            {
+                if (command == TextEditorCommand::Commit)
+                {
+                    CommitTextEdit(hwnd, *state);
+                }
+                else if (command == TextEditorCommand::Cancel)
+                {
+                    CancelTextEdit(hwnd, *state);
+                }
+                else
+                {
+                    RenderOverlay(hwnd, *state);
+                }
+                return 0;
+            }
+        }
         if (state != nullptr && IsCtrlPressed())
         {
             if (wparam == 'C')
@@ -1489,12 +1364,33 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         }
         break;
 
+    case WM_CHAR:
+    case WM_SYSCHAR:
+        if (state != nullptr && state->textEditor.IsActive())
+        {
+            if (state->textEditor.HandleChar(static_cast<wchar_t>(wparam)))
+            {
+                RenderOverlay(hwnd, *state);
+            }
+            return 0;
+        }
+        break;
+
+    case WM_TIMER:
+        if (state != nullptr && wparam == kTextCaretTimerId && state->textEditor.IsActive())
+        {
+            state->textEditor.ToggleCaret();
+            RenderOverlay(hwnd, *state);
+            return 0;
+        }
+        break;
+
     case WM_LBUTTONDOWN:
         if (state != nullptr)
         {
             const POINT point = GetClientPoint(lparam);
 
-            if (state->textEditHwnd != nullptr && IsWindow(state->textEditHwnd))
+            if (state->textEditor.IsActive())
             {
                 CommitTextEdit(hwnd, *state);
                 return 0;
@@ -1696,16 +1592,6 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->mode = SelectionMode::None;
         }
         return 0;
-
-    case WM_CTLCOLOREDIT:
-        if (state != nullptr && reinterpret_cast<HWND>(lparam) == state->textEditHwnd)
-        {
-            HDC editDc = reinterpret_cast<HDC>(wparam);
-            SetTextColor(editDc, state->annotationColor);
-            SetBkColor(editDc, kTextEditBackgroundColor);
-            return reinterpret_cast<LRESULT>(state->textEditBrush);
-        }
-        break;
 
     case WM_CAPTURECHANGED:
         if (state != nullptr)

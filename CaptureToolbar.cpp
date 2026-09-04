@@ -327,6 +327,7 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             toolbar->AttachTooltip(tooltip);
             toolbar->AttachArrowButton(arrowButton);
             toolbar->AttachFrameButton(frameButton);
+            toolbar->AttachTextButton(textButton);
             toolbar->AttachColorButton(colorButton);
         }
         return 0;
@@ -697,6 +698,7 @@ void CaptureToolbar::Hide()
     colorButton_ = nullptr;
     arrowButton_ = nullptr;
     frameButton_ = nullptr;
+    textButton_ = nullptr;
 }
 
 void CaptureToolbar::SetColor(COLORREF color)
@@ -713,6 +715,10 @@ void CaptureToolbar::SetColor(COLORREF color)
     if (frameButton_ != nullptr && IsWindow(frameButton_))
     {
         InvalidateRect(frameButton_, nullptr, TRUE);
+    }
+    if (textButton_ != nullptr && IsWindow(textButton_))
+    {
+        InvalidateRect(textButton_, nullptr, TRUE);
     }
 }
 
@@ -736,6 +742,12 @@ void CaptureToolbar::AttachArrowButton(HWND button)
 void CaptureToolbar::AttachFrameButton(HWND button)
 {
     frameButton_ = button;
+    SetColor(color_);
+}
+
+void CaptureToolbar::AttachTextButton(HWND button)
+{
+    textButton_ = button;
     SetColor(color_);
 }
 

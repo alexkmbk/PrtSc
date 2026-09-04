@@ -31,6 +31,7 @@ public:
     void AttachColorButton(HWND button);
     void AttachArrowButton(HWND button);
     void AttachFrameButton(HWND button);
+    void AttachTextButton(HWND button);
     HWND Tooltip() const;
     COLORREF Color() const;
 
@@ -40,5 +41,6 @@ private:
     HWND colorButton_ = nullptr;
     HWND arrowButton_ = nullptr;
     HWND frameButton_ = nullptr;
+    HWND textButton_ = nullptr;
     COLORREF color_ = RGB(255, 0, 0);
 };
