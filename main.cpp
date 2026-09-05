@@ -6,6 +6,7 @@
 #include "SysTrayIcon.h"
 
 #include "Settings.h"
+#include "ToastWindow.h"
 
 #include <windows.h>
 
@@ -18,6 +19,7 @@ constexpr wchar_t kSingleInstanceMutexName[] = L"Local\\PrtScSingleInstance";
 SysTrayIcon gSysTrayIcon;
 HotkeyManager gHotkeyManager;
 ScreenOverlay gScreenOverlay;
+ToastWindow gToastWindow;
 HANDLE gSingleInstanceMutex = nullptr;
 
 void EnableDpiAwareness()
@@ -68,7 +70,18 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
     case kAppTakeScreenshotMessage:
     {
         HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
-        gScreenOverlay.Show(instance);
+        gScreenOverlay.Show(instance, hwnd);
+        return 0;
+    }
+
+    case kAppOcrTextCopiedMessage:
+    {
+        const auto* text = reinterpret_cast<const wchar_t*>(lparam);
+        if (text != nullptr)
+        {
+            HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
+            gToastWindow.Show(instance, text, reinterpret_cast<HMONITOR>(wparam));
+        }
         return 0;
     }
 
@@ -76,7 +89,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         if (gHotkeyManager.IsHotkeyMessage(message, wparam))
         {
             HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
-            gScreenOverlay.Show(instance);
+            gScreenOverlay.Show(instance, hwnd);
             return 0;
         }
         return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -87,6 +100,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
 
     case WM_DESTROY:
         gScreenOverlay.Close();
+        gToastWindow.Close();
         gHotkeyManager.Unregister(hwnd);
         gSysTrayIcon.Shutdown();
         PostQuitMessage(0);

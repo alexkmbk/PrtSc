@@ -41,6 +41,8 @@ add_executable(PrtSc WIN32
     TextEditor.h
     TextAnnotation.cpp
     TextAnnotation.h
+    ToastWindow.cpp
+    ToastWindow.h
 )
 
 target_include_directories(PrtSc PRIVATE

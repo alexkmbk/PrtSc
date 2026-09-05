@@ -5,7 +5,7 @@
 class ScreenOverlay
 {
 public:
-    bool Show(HINSTANCE instance);
+    bool Show(HINSTANCE instance, HWND notificationWindow);
     void Close();
 
 private:

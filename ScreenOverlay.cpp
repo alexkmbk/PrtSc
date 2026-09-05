@@ -1,6 +1,7 @@
 #include "ScreenOverlay.h"
 
 #include "Annotation.h"
+#include "AppMessages.h"
 #include "CaptureToolbar.h"
 #include "OcrEngine.h"
 #include "Settings.h"
@@ -77,6 +78,7 @@ struct OverlayState
     }
 
     SIZE size{};
+    HWND notificationWindow = nullptr;
     POINT screenOrigin{};
     std::vector<uint32_t> screenshotPixels;
     std::vector<uint32_t> dimmedScreenshotPixels;
@@ -1244,7 +1246,15 @@ void OcrSelectionToClipboardAndClose(HWND hwnd, OverlayState& state)
         std::wstring text;
         if (OcrEngine::RecognizeBitmapText(bitmap, text) && !text.empty())
         {
-            CopyTextToClipboard(hwnd, text);
+            if (CopyTextToClipboard(hwnd, text) && IsWindow(state.notificationWindow))
+            {
+                const HMONITOR monitor = MonitorFromRect(&screenRect, MONITOR_DEFAULTTONEAREST);
+                SendMessageW(
+                    state.notificationWindow,
+                    kAppOcrTextCopiedMessage,
+                    reinterpret_cast<WPARAM>(monitor),
+                    reinterpret_cast<LPARAM>(text.c_str()));
+            }
         }
         else
         {
@@ -1811,7 +1821,7 @@ bool RegisterOverlayClass(HINSTANCE instance)
 }
 }
 
-bool ScreenOverlay::Show(HINSTANCE instance)
+bool ScreenOverlay::Show(HINSTANCE instance, HWND notificationWindow)
 {
     if (hwnd_ != nullptr && IsWindow(hwnd_))
     {
@@ -1830,6 +1840,7 @@ bool ScreenOverlay::Show(HINSTANCE instance)
     const int height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
 
     auto state = std::make_unique<OverlayState>();
+    state->notificationWindow = notificationWindow;
     state->annotationColor = Settings::Instance().AnnotationColor();
     if (!CaptureScreenSnapshot(*state, {x, y, x + width, y + height}))
     {
