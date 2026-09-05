@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(PrtSc
-    VERSION 1.2.0
+    VERSION 1.3.0
     LANGUAGES CXX
 )
 
@@ -71,7 +71,6 @@ add_library(PrtScOcr SHARED
 target_compile_features(PrtScOcr PRIVATE cxx_std_23)
 
 target_link_libraries(PrtScOcr PRIVATE
-    Gdiplus
     Ole32
     WindowsApp
 )
