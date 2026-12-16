@@ -2,7 +2,7 @@
 
 PrtSc is a small Windows screenshot utility that runs from the system tray (default hotkey <kbd>Ctrl</kbd>+<kbd>PrtSc</kbd>).
 
-![PrtSc screenshot](assets/app_screenshot.png?v=1.4.0)
+![PrtSc screenshot](assets/app_screenshot.png?v=1.4.0-1)
 
 ## Requirements
 
