@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(PrtSc
-    VERSION 1.3.0
+    VERSION 1.4.0
     LANGUAGES CXX
 )
 
@@ -17,6 +17,8 @@ add_executable(PrtSc WIN32
     AppMessages.h
     ArrowAnnotation.cpp
     ArrowAnnotation.h
+    BrushAnnotation.cpp
+    BrushAnnotation.h
     CaptureToolbar.cpp
     CaptureToolbar.h
     FrameAnnotation.cpp

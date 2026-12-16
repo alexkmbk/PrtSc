@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ArrowAnnotation.h"
+#include "BrushAnnotation.h"
 #include "FrameAnnotation.h"
 #include "TextAnnotation.h"
 
@@ -13,7 +14,7 @@ namespace Gdiplus
 class Graphics;
 }
 
-using AnnotationValue = std::variant<ArrowAnnotation, FrameAnnotation, TextAnnotation>;
+using AnnotationValue = std::variant<ArrowAnnotation, FrameAnnotation, TextAnnotation, BrushAnnotation>;
 
 struct AnnotationObject
 {

@@ -1,7 +1,9 @@
 #include "CaptureToolbar.h"
 
 #include <algorithm>
+#include <cmath>
 #include <commctrl.h>
+#include <iterator>
 
 namespace
 {
@@ -28,6 +30,8 @@ constexpr int kArrowButtonId = 3005;
 constexpr int kOcrButtonId = 3006;
 constexpr int kTextButtonId = 3007;
 constexpr int kFrameButtonId = 3008;
+constexpr int kHighlighterButtonId = 3009;
+constexpr int kBrushButtonId = 3010;
 constexpr UINT kTooltipInfoSize = TTTOOLINFOW_V1_SIZE;
 
 bool gIsOcrSupported = false;
@@ -47,7 +51,7 @@ bool IsOcrSupported();
 int GetToolbarWidth()
 {
     const int commandButtonCount = IsOcrSupported() ? 4 : 3;
-    constexpr int toolButtonCount = 4;
+    constexpr int toolButtonCount = 6;
     const int buttonCount = commandButtonCount + toolButtonCount;
     return kButtonLeft + kButtonRight + (commandButtonCount * kCommandButtonWidth) +
         (toolButtonCount * kToolButtonWidth) + ((buttonCount - 3) * kButtonGap) + (2 * kSeparatorSpace);
@@ -303,6 +307,13 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         HWND frameButton = CreateToolbarButton(hwnd, kFrameButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
         AddToolbarTooltip(tooltip, hwnd, frameButton, L"Draw frame");
         left += kToolButtonWidth + kButtonGap;
+        HWND highlighterButton =
+            CreateToolbarButton(hwnd, kHighlighterButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
+        AddToolbarTooltip(tooltip, hwnd, highlighterButton, L"Highlighter");
+        left += kToolButtonWidth + kButtonGap;
+        HWND brushButton = CreateToolbarButton(hwnd, kBrushButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
+        AddToolbarTooltip(tooltip, hwnd, brushButton, L"Paint with brush");
+        left += kToolButtonWidth + kButtonGap;
         HWND textButton = CreateToolbarButton(hwnd, kTextButtonId, L"", left, kToolButtonWidth, BS_OWNERDRAW);
         AddToolbarTooltip(tooltip, hwnd, textButton, L"Add text (Ctrl+T)");
         left += kToolButtonWidth + kButtonGap;
@@ -328,6 +339,7 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             toolbar->AttachArrowButton(arrowButton);
             toolbar->AttachFrameButton(frameButton);
             toolbar->AttachTextButton(textButton);
+            toolbar->AttachBrushButton(brushButton);
             toolbar->AttachColorButton(colorButton);
         }
         return 0;
@@ -440,6 +452,20 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             }
             return 0;
 
+        case kHighlighterButtonId:
+            if (HWND owner = GetWindow(hwnd, GW_OWNER))
+            {
+                PostMessageW(owner, kCaptureToolbarHighlighterMessage, 0, 0);
+            }
+            return 0;
+
+        case kBrushButtonId:
+            if (HWND owner = GetWindow(hwnd, GW_OWNER))
+            {
+                PostMessageW(owner, kCaptureToolbarBrushMessage, 0, 0);
+            }
+            return 0;
+
         default:
             break;
         }
@@ -451,7 +477,8 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         auto* toolbar = GetToolbar(hwnd);
         if (drawItem != nullptr && toolbar != nullptr &&
             (drawItem->CtlID == kColorButtonId || drawItem->CtlID == kArrowButtonId ||
-                drawItem->CtlID == kFrameButtonId || drawItem->CtlID == kTextButtonId))
+                drawItem->CtlID == kFrameButtonId || drawItem->CtlID == kTextButtonId ||
+                drawItem->CtlID == kHighlighterButtonId || drawItem->CtlID == kBrushButtonId))
         {
             UINT buttonState = DFCS_BUTTONPUSH;
             if ((drawItem->itemState & ODS_SELECTED) != 0)
@@ -516,6 +543,118 @@ LRESULT CALLBACK ToolbarProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 SelectObject(drawItem->hDC, oldBrush);
                 SelectObject(drawItem->hDC, oldPen);
                 DeleteObject(pen);
+
+                if ((drawItem->itemState & ODS_FOCUS) != 0)
+                {
+                    RECT focusRect = drawItem->rcItem;
+                    InflateRect(&focusRect, -3, -3);
+                    DrawFocusRect(drawItem->hDC, &focusRect);
+                }
+
+                return TRUE;
+            }
+
+            if (drawItem->CtlID == kHighlighterButtonId)
+            {
+                // Keep only the 2px 3D button edge free so the stripe spans the whole button.
+                RECT content = drawItem->rcItem;
+                InflateRect(&content, -2, -2);
+                if ((drawItem->itemState & ODS_SELECTED) != 0)
+                {
+                    OffsetRect(&content, 1, 1);
+                    content.right -= 1;
+                }
+
+                LOGBRUSH logBrush{BS_SOLID, RGB(255, 230, 0), 0};
+                HPEN pen = ExtCreatePen(
+                    PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_FLAT | PS_JOIN_ROUND,
+                    14,
+                    &logBrush,
+                    0,
+                    nullptr);
+                HGDIOBJ oldPen = SelectObject(drawItem->hDC, pen);
+                const int middleY = (content.top + content.bottom) / 2;
+                MoveToEx(drawItem->hDC, content.left, middleY, nullptr);
+                LineTo(drawItem->hDC, content.right, middleY);
+                SelectObject(drawItem->hDC, oldPen);
+                DeleteObject(pen);
+
+                RECT textRect = content;
+                const int oldBkMode = SetBkMode(drawItem->hDC, TRANSPARENT);
+                const COLORREF oldTextColor = SetTextColor(drawItem->hDC, RGB(0, 0, 0));
+                HGDIOBJ oldFont = SelectObject(drawItem->hDC, GetDefaultGuiFont());
+                DrawTextW(drawItem->hDC, L"ab", 2, &textRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(drawItem->hDC, oldFont);
+                SetTextColor(drawItem->hDC, oldTextColor);
+                SetBkMode(drawItem->hDC, oldBkMode);
+
+                if ((drawItem->itemState & ODS_FOCUS) != 0)
+                {
+                    RECT focusRect = drawItem->rcItem;
+                    InflateRect(&focusRect, -3, -3);
+                    DrawFocusRect(drawItem->hDC, &focusRect);
+                }
+
+                return TRUE;
+            }
+
+            if (drawItem->CtlID == kBrushButtonId)
+            {
+                // A wide flat paintbrush lying diagonally: bristles at the bottom-left, handle towards the top-right.
+                // BrushPoint maps (distance along the brush from the bristle tip, offset across it) to client coordinates.
+                const bool isPressed = (drawItem->itemState & ODS_SELECTED) != 0;
+                const double tipX = static_cast<double>(drawItem->rcItem.left + 8 + (isPressed ? 1 : 0));
+                const double tipY = static_cast<double>(drawItem->rcItem.bottom - 8 + (isPressed ? 1 : 0));
+                constexpr double axis = 0.70710678;
+                const auto BrushPoint = [tipX, tipY](double along, double across)
+                {
+                    return POINT{
+                        static_cast<LONG>(std::lround(tipX + ((along + across) * axis))),
+                        static_cast<LONG>(std::lround(tipY + ((-along + across) * axis))),
+                    };
+                };
+                const auto FillShape = [hdc = drawItem->hDC](const POINT* points, int count, COLORREF fillColor, COLORREF outlineColor)
+                {
+                    HBRUSH brush = CreateSolidBrush(fillColor);
+                    HPEN outline = CreatePen(PS_SOLID, 1, outlineColor);
+                    HGDIOBJ oldBrush = SelectObject(hdc, brush);
+                    HGDIOBJ oldPen = SelectObject(hdc, outline);
+                    Polygon(hdc, points, count);
+                    SelectObject(hdc, oldPen);
+                    SelectObject(hdc, oldBrush);
+                    DeleteObject(outline);
+                    DeleteObject(brush);
+                };
+
+                constexpr COLORREF darkColor = RGB(55, 55, 55);
+                const POINT bristles[] = {
+                    BrushPoint(0.0, -6.5),
+                    BrushPoint(13.0, -6.5),
+                    BrushPoint(13.0, 6.5),
+                    BrushPoint(0.0, 6.5),
+                };
+                FillShape(bristles, static_cast<int>(std::size(bristles)), toolbar->Color(), darkColor);
+
+                const POINT ferrule[] = {
+                    BrushPoint(13.5, -6.5),
+                    BrushPoint(17.5, -6.5),
+                    BrushPoint(17.5, 6.5),
+                    BrushPoint(13.5, 6.5),
+                };
+                FillShape(ferrule, static_cast<int>(std::size(ferrule)), darkColor, darkColor);
+
+                const POINT handle[] = {
+                    BrushPoint(17.5, -2.5),
+                    BrushPoint(20.5, -1.8),
+                    BrushPoint(26.0, -2.8),
+                    BrushPoint(29.0, -2.4),
+                    BrushPoint(30.5, 0.0),
+                    BrushPoint(29.0, 2.4),
+                    BrushPoint(26.0, 2.8),
+                    BrushPoint(20.5, 1.8),
+                    BrushPoint(17.5, 2.5),
+                };
+                FillShape(handle, static_cast<int>(std::size(handle)), darkColor, darkColor);
 
                 if ((drawItem->itemState & ODS_FOCUS) != 0)
                 {
@@ -699,6 +838,7 @@ void CaptureToolbar::Hide()
     arrowButton_ = nullptr;
     frameButton_ = nullptr;
     textButton_ = nullptr;
+    brushButton_ = nullptr;
 }
 
 void CaptureToolbar::SetColor(COLORREF color)
@@ -719,6 +859,10 @@ void CaptureToolbar::SetColor(COLORREF color)
     if (textButton_ != nullptr && IsWindow(textButton_))
     {
         InvalidateRect(textButton_, nullptr, TRUE);
+    }
+    if (brushButton_ != nullptr && IsWindow(brushButton_))
+    {
+        InvalidateRect(brushButton_, nullptr, TRUE);
     }
 }
 
@@ -748,6 +892,12 @@ void CaptureToolbar::AttachFrameButton(HWND button)
 void CaptureToolbar::AttachTextButton(HWND button)
 {
     textButton_ = button;
+    SetColor(color_);
+}
+
+void CaptureToolbar::AttachBrushButton(HWND button)
+{
+    brushButton_ = button;
     SetColor(color_);
 }
 

@@ -46,6 +46,7 @@ enum class SelectionMode
     Resize,
     Arrow,
     Frame,
+    Brush,
     Text,
 };
 
@@ -96,6 +97,7 @@ struct OverlayState
     std::vector<AnnotationObject> previousAnnotationObjects;
     ArrowAnnotation previewArrow{};
     FrameAnnotation previewFrame{};
+    BrushAnnotation previewBrush{};
     TextEditor textEditor{};
     COLORREF annotationColor = RGB(255, 0, 0);
     int currentAnnotationIndex = -1;
@@ -104,8 +106,11 @@ struct OverlayState
     bool isArrowToolActive = false;
     bool isFrameToolActive = false;
     bool isTextToolActive = false;
+    bool isHighlighterToolActive = false;
+    bool isBrushToolActive = false;
     bool hasPreviewArrow = false;
     bool hasPreviewFrame = false;
+    bool hasPreviewBrush = false;
     bool hasSelection = false;
     bool isMouseDown = false;
     bool isDragging = false;
@@ -278,8 +283,9 @@ LPCWSTR GetOverlayCursorId(const OverlayState& state, POINT point)
         return IsPointInsideRect(point, state.selection) ? IDC_IBEAM : IDC_CROSS;
     }
 
-    if (state.isArrowToolActive || state.isFrameToolActive || state.mode == SelectionMode::Arrow ||
-        state.mode == SelectionMode::Frame)
+    if (state.isArrowToolActive || state.isFrameToolActive || state.isHighlighterToolActive ||
+        state.isBrushToolActive || state.mode == SelectionMode::Arrow || state.mode == SelectionMode::Frame ||
+        state.mode == SelectionMode::Brush)
     {
         return IDC_ARROW;
     }
@@ -521,6 +527,10 @@ void RenderOverlay(HWND hwnd, OverlayState& state)
                 if (state.hasPreviewFrame)
                 {
                     DrawFrame(graphics, state.previewFrame);
+                }
+                if (state.hasPreviewBrush)
+                {
+                    DrawBrushAnnotation(graphics, state.previewBrush);
                 }
                 state.textEditor.Draw(graphics);
                 graphics.ResetClip();
@@ -1299,6 +1309,7 @@ bool HideCurrentAnnotation(OverlayState& state)
     ResetAnnotationUndoState(state);
     state.hasPreviewArrow = false;
     state.hasPreviewFrame = false;
+    state.hasPreviewBrush = false;
     return true;
 }
 
@@ -1320,6 +1331,7 @@ bool ShowNextAnnotation(OverlayState& state)
     state.currentAnnotationIndex = nextAnnotationIndex;
     state.hasPreviewArrow = false;
     state.hasPreviewFrame = false;
+    state.hasPreviewBrush = false;
     return true;
 }
 
@@ -1339,6 +1351,58 @@ void RedoAnnotationAndRefresh(HWND hwnd, OverlayState& state)
         RenderOverlay(hwnd, state);
         ShowToolbarForSelection(hwnd, state);
     }
+}
+
+HHOOK gEscapeKeyboardHook = nullptr;
+HWND gEscapeHookOverlay = nullptr;
+
+bool IsOverlayForeground(HWND overlay)
+{
+    HWND foreground = GetForegroundWindow();
+    return foreground != nullptr && (foreground == overlay || GetWindow(foreground, GW_OWNER) == overlay);
+}
+
+// Another application may register Esc as a global hotkey, in which case the key never reaches the overlay
+// as WM_KEYDOWN. A low-level keyboard hook runs before hotkey processing, so Esc is intercepted here while
+// the overlay (or its toolbar) is in the foreground and forwarded to the overlay window.
+LRESULT CALLBACK EscapeKeyboardHookProc(int code, WPARAM wparam, LPARAM lparam)
+{
+    if (code == HC_ACTION && (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN))
+    {
+        const auto* keyboard = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
+        if (keyboard->vkCode == VK_ESCAPE &&
+            gEscapeHookOverlay != nullptr && IsOverlayForeground(gEscapeHookOverlay))
+        {
+            PostMessageW(gEscapeHookOverlay, WM_KEYDOWN, VK_ESCAPE, 0);
+            return 1;
+        }
+    }
+
+    return CallNextHookEx(gEscapeKeyboardHook, code, wparam, lparam);
+}
+
+void InstallEscapeKeyboardHook(HWND overlay)
+{
+    gEscapeHookOverlay = overlay;
+    if (gEscapeKeyboardHook == nullptr)
+    {
+        gEscapeKeyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, EscapeKeyboardHookProc, GetModuleHandleW(nullptr), 0);
+    }
+}
+
+void RemoveEscapeKeyboardHook(HWND overlay)
+{
+    if (gEscapeHookOverlay != overlay)
+    {
+        return;
+    }
+
+    if (gEscapeKeyboardHook != nullptr)
+    {
+        UnhookWindowsHookEx(gEscapeKeyboardHook);
+        gEscapeKeyboardHook = nullptr;
+    }
+    gEscapeHookOverlay = nullptr;
 }
 
 LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -1395,9 +1459,12 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->toolbar.Hide();
             state->isArrowToolActive = true;
             state->isFrameToolActive = false;
+            state->isHighlighterToolActive = false;
+            state->isBrushToolActive = false;
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
             CloseTextEdit(hwnd, *state);
             state->mode = SelectionMode::None;
             SetCursor(LoadCursorW(nullptr, IDC_CROSS));
@@ -1410,9 +1477,32 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->toolbar.Hide();
             state->isFrameToolActive = true;
             state->isArrowToolActive = false;
+            state->isHighlighterToolActive = false;
+            state->isBrushToolActive = false;
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
+            CloseTextEdit(hwnd, *state);
+            state->mode = SelectionMode::None;
+            SetCursor(LoadCursorW(nullptr, IDC_CROSS));
+        }
+        return 0;
+
+    case kCaptureToolbarHighlighterMessage:
+    case kCaptureToolbarBrushMessage:
+        if (state != nullptr && state->hasSelection)
+        {
+            const bool isHighlighter = message == kCaptureToolbarHighlighterMessage;
+            state->toolbar.Hide();
+            state->isHighlighterToolActive = isHighlighter;
+            state->isBrushToolActive = !isHighlighter;
+            state->isArrowToolActive = false;
+            state->isFrameToolActive = false;
+            state->isTextToolActive = false;
+            state->hasPreviewArrow = false;
+            state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
             CloseTextEdit(hwnd, *state);
             state->mode = SelectionMode::None;
             SetCursor(LoadCursorW(nullptr, IDC_CROSS));
@@ -1426,8 +1516,11 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isTextToolActive = true;
             state->isArrowToolActive = false;
             state->isFrameToolActive = false;
+            state->isHighlighterToolActive = false;
+            state->isBrushToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
             state->mode = SelectionMode::Text;
             SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
         }
@@ -1441,6 +1534,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     {
         auto* createdState = reinterpret_cast<OverlayState*>(reinterpret_cast<LPCREATESTRUCTW>(lparam)->lpCreateParams);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(createdState));
+        InstallEscapeKeyboardHook(hwnd);
         RenderOverlay(hwnd, *createdState);
         return 0;
     }
@@ -1487,8 +1581,11 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     state->isTextToolActive = true;
                     state->isArrowToolActive = false;
                     state->isFrameToolActive = false;
+                    state->isHighlighterToolActive = false;
+                    state->isBrushToolActive = false;
                     state->hasPreviewArrow = false;
                     state->hasPreviewFrame = false;
+                    state->hasPreviewBrush = false;
                     state->mode = SelectionMode::Text;
                     SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
                 }
@@ -1549,6 +1646,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 state->toolbar.Hide();
                 state->hasPreviewArrow = false;
                 state->hasPreviewFrame = false;
+                state->hasPreviewBrush = false;
                 if (IsPointInsideRect(point, state->selection))
                 {
                     state->mode = SelectionMode::Text;
@@ -1572,6 +1670,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->previousAnnotationObjects = state->annotationObjects;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
             state->toolbar.Hide();
             const ResizeHandle resizeHandle = GetSelectionResizeHandle(*state, point);
             state->resizeHandle = ResizeHandle::None;
@@ -1596,6 +1695,28 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 if (IsPointInsideRect(point, state->selection))
                 {
                     state->mode = SelectionMode::Frame;
+                }
+                else
+                {
+                    state->isMouseDown = false;
+                    state->isDragging = false;
+                    state->mode = SelectionMode::None;
+                    ShowToolbarForSelection(hwnd, *state);
+                    return 0;
+                }
+            }
+            else if ((state->isHighlighterToolActive || state->isBrushToolActive) && state->hasSelection)
+            {
+                if (IsPointInsideRect(point, state->selection))
+                {
+                    const UINT dpi = GetWindowDpi(hwnd);
+                    state->mode = SelectionMode::Brush;
+                    state->previewBrush = state->isHighlighterToolActive
+                        ? BrushAnnotation{{point}, kHighlighterColor, kHighlighterAlpha, ScaleForDpi(kHighlighterWidthDips, dpi)}
+                        : BrushAnnotation{{point}, state->annotationColor, 255, ScaleForDpi(kBrushWidthDips, dpi)};
+                    state->hasPreviewBrush = true;
+                    state->isDragging = true;
+                    RenderOverlay(hwnd, *state);
                 }
                 else
                 {
@@ -1656,6 +1777,16 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     RenderOverlayThrottled(hwnd, *state);
                 }
             }
+            else if (state->mode == SelectionMode::Brush && state->hasSelection)
+            {
+                const POINT brushPoint = ClampPointToRect(current, state->selection);
+                const POINT& lastPoint = state->previewBrush.points.back();
+                if (brushPoint.x != lastPoint.x || brushPoint.y != lastPoint.y)
+                {
+                    state->previewBrush.points.push_back(brushPoint);
+                    RenderOverlayThrottled(hwnd, *state);
+                }
+            }
             else if (state->mode == SelectionMode::Move && state->hasSelection)
             {
                 state->isDragging = true;
@@ -1711,6 +1842,10 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             const bool hadPreviewFrame = state->hasPreviewFrame;
             const ArrowAnnotation completedArrow = state->previewArrow;
             const FrameAnnotation completedFrame = state->previewFrame;
+            const bool wasDrawingBrush = state->mode == SelectionMode::Brush;
+            const bool hadPreviewBrush = state->hasPreviewBrush;
+            BrushAnnotation completedBrush = std::move(state->previewBrush);
+            state->previewBrush = {};
 
             if (GetCapture() == hwnd)
             {
@@ -1725,6 +1860,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                 state->hasSelection = IsRectVisible(state->selection);
                 state->hasPreviewArrow = false;
                 state->hasPreviewFrame = false;
+                state->hasPreviewBrush = false;
                 RenderOverlay(hwnd, *state);
                 if (state->hasSelection)
                 {
@@ -1744,6 +1880,10 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
                     AddAnnotation(*state, completedFrame);
                     state->hasPreviewFrame = false;
                 }
+                else if (wasDrawingBrush && hadPreviewBrush)
+                {
+                    AddAnnotation(*state, std::move(completedBrush));
+                }
                 RenderOverlay(hwnd, *state);
                 ShowToolbarForSelection(hwnd, *state);
             }
@@ -1752,9 +1892,12 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isDragging = false;
             state->isArrowToolActive = false;
             state->isFrameToolActive = false;
+            state->isHighlighterToolActive = false;
+            state->isBrushToolActive = false;
             state->isTextToolActive = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
             state->resizeHandle = ResizeHandle::None;
             state->mode = SelectionMode::None;
         }
@@ -1767,6 +1910,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             state->isDragging = false;
             state->hasPreviewArrow = false;
             state->hasPreviewFrame = false;
+            state->hasPreviewBrush = false;
             state->resizeHandle = ResizeHandle::None;
             state->mode = SelectionMode::None;
             RenderOverlay(hwnd, *state);
@@ -1790,6 +1934,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 
     case WM_DESTROY:
     {
+        RemoveEscapeKeyboardHook(hwnd);
         delete state;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         return 0;
